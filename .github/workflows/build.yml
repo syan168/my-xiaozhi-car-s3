@@ -1,0 +1,31 @@
+name: Build Xiaozhi Car S3
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build ESP32-S3 Firmware
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:release-v5.5
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Build Firmware
+        shell: bash
+        run: |
+          source /export.sh
+          idf.py set-target esp32s3
+          python scripts/release.py xiaozhi-car-s3 --name xiaozhi_car_s3
+
+      - name: Upload Merged Binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: xiaozhi-car-s3-firmware
+          path: build/merged-binary.bin
+          if-no-files-found: error
