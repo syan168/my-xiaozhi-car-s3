@@ -19,8 +19,7 @@ jobs:
       - name: Build Firmware
         shell: bash
         run: |
-          source /export.sh
-          idf.py set-target esp32s3
+          . /opt/esp/idf/export.sh
           python scripts/release.py xiaozhi-car-s3 --name xiaozhi_car_s3
 
       - name: Upload Merged Binary
