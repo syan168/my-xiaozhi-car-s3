@@ -40,7 +40,7 @@ list(APPEND SOURCES "display/lvgl_display/lvgl_theme.cc"
                     "display/lvgl_display/lvgl_image.cc"
                     "display/lvgl_display/emoji_collection.cc")
 # Emote 风格专属：开 USE_EMOTE_MESSAGE_STYLE 时才编（C3 关掉，不编）
-if(CONFIG_USE_EMOTE_MESSAGE_STYLE)
+if(CONFIG_USE_EMOTE_MESSAGE_STYLE OR CONFIG_BOARD_TYPE_XIAOZHI_CAR_S3)
     list(APPEND SOURCES "display/lvgl_display/jpg/image_to_jpeg.cpp"
                         "display/lvgl_display/jpg/jpeg_to_image.c"
                         "display/lvgl_display/gif/lvgl_gif.cc"
