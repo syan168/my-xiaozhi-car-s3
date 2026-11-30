@@ -1,9 +1,9 @@
-// ESP32-C3-MINI1 小车板固件 (12 IO 极限精简版)
-// 保留: SSD1306 OLED + I2S Simplex 声音 + 2 路差速电机
-// 砍掉: BOOT 按键、TOUCH 按键、音量键、灯、SPI 屏背光、复杂情感动作
+// ESP32-S3 小智 V3.0 四驱小车固件
+// 保留: 1.54 寸 ST7789 IPS 彩屏 + I2S Simplex 声音 + 4WD 差速电机 (DRV8833 + STBY)
 #include "wifi_board.h"
 #include "codecs/no_audio_codec.h"
-#include "display/oled_display.h"
+#include "display/lcd_display.h"
+#include "backlight.h"
 #include "system_reset.h"
 #include "application.h"
 #include "config.h"
@@ -23,16 +23,18 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <driver/i2c_master.h>
+#include <driver/spi_common.h>
 #include <driver/gpio.h>
-#include <esp_rom_sys.h>         // esp_rom_delay_us（开机前解总线死锁用）
+#include <esp_rom_sys.h>
 #include <exception>
+#include <esp_lcd_panel_io.h>
 #include <esp_lcd_panel_ops.h>
 #include <esp_lcd_panel_vendor.h>
 #include <esp_netif.h>
 #include <string>
 #include <cstdio>   // snprintf（dance 序列拼串）
 
-#define TAG "C3Board"
+#define TAG "S3CarBoard"
 
 extern "C" void HandleMotorActionForApplication(int direction, int speed, int duration_ms, int priority);
 extern "C" void HandleMotorActionForEmotion(const char* emotion);
@@ -673,12 +675,17 @@ private:
             (gpio_num_t)MOTOR_LF_GPIO, (gpio_num_t)MOTOR_LB_GPIO,
             (gpio_num_t)MOTOR_RF_GPIO, (gpio_num_t)MOTOR_RB_GPIO);
         motor_->InitPWM();
-        // ⚠️ 这里**绝对不能**调 GetGlobalMaxSpeedPct()：它走
-        //   Application::GetInstance() 单例，而 board 初始化时 Application
-        //   还没构造好 → 循环依赖，实测会把启动卡死在 app_init 之后
-        //   （后续日志全无、屏幕不亮，就是这个症状）。
-        //   开机同步改由 Application 初始化完成、从 NVS 恢复出 max_spd 之后，
-        //   通过 OnGlobalMaxSpeedChanged() 回调灌进来（见 application.cc）。
+
+        // DRV8833 STBY 使能脚 (IO9)：先在 InitPWM 清零 4 路 PWM，再拉高 STBY 解锁电机
+        gpio_config_t stby_conf = {};
+        stby_conf.pin_bit_mask = (1ULL << (int)MOTOR_STBY_GPIO);
+        stby_conf.mode = GPIO_MODE_OUTPUT;
+        stby_conf.pull_up_en = GPIO_PULLUP_DISABLE;
+        stby_conf.pull_down_en = GPIO_PULLDOWN_DISABLE;
+        stby_conf.intr_type = GPIO_INTR_DISABLE;
+        gpio_config(&stby_conf);
+        gpio_set_level((gpio_num_t)MOTOR_STBY_GPIO, 1);
+        ESP_LOGI(TAG, "DRV8833 STBY (GPIO%d) enabled", (int)MOTOR_STBY_GPIO);
     }
 
     // 板载 BOOT 按键：一个键走完「唤醒 / 打断 / 回时钟」
@@ -727,7 +734,7 @@ private:
             if (boot_state == kDeviceStateStarting ||
                 boot_state == kDeviceStateConnecting) {
                 if (display_ != nullptr) {
-                    static_cast<OledDisplay*>(display_)->ShowNotice("网络连接中，请稍候");
+                    display_->ShowNotification("网络连接中，请稍候");
                 }
                 ESP_LOGW(TAG, "BOOT 按下但系统未就绪（state=%d，仍在连接服务），已提示等待",
                          (int)boot_state);
@@ -745,18 +752,14 @@ private:
             app.ToggleChatState();
         });
 
-        // 双击 BOOT：切换屏幕显示模式（唤醒后的文字 / 表情）
-        //   ⚠️ 单击和双击不冲突：iot_button 在判定为双击时不会再发 SINGLE_CLICK 事件，
-        //      所以双击不会顺带把对话状态也切一下。
-        //   状态持久化到 NVS，下次开机记住。
         boot_button_.OnDoubleClick([this]() {
-            auto* od = static_cast<OledDisplay*>(display_);
-            if (od == nullptr) return;
-            const bool next = !od->IsChatTextMode();
-            od->SetChatTextMode(next);
+            if (display_ == nullptr) return;
+            static bool chat_text = false;
+            chat_text = !chat_text;
+            display_->SetChatTextMode(chat_text);
             Settings settings("display", true);
-            settings.SetBool("chat_text", next);
-            ESP_LOGI(TAG, "BOOT 双击：屏幕模式 -> %s", next ? "文字" : "表情");
+            settings.SetBool("chat_text", chat_text);
+            ESP_LOGI(TAG, "BOOT 双击：屏幕模式 -> %s", chat_text ? "文字" : "表情");
         });
     }
 
@@ -1080,14 +1083,10 @@ public:
             abort();
         });
         InitializeMotor();
-        InitializeDisplayI2c();
-        // ⚠️ 不要在启动时全总线扫描：112 个地址 × 50ms 超时 = 最坏 5.6 秒，
-        //   而且会在 OLED 上电复位期间反复打扰总线（实测扫描后 OLED 直接不 ACK 了）。
-        //   需要诊断时手动调用 ScanI2CBus()。
-        InitializeSsd1306Display();
-        // 测距安全层（防碰撞 + 防跌落）：复用 OLED 的 I2C 总线
-        //   ⚠️ C3 只有一个 I2C 控制器，驱动内部不会再新建总线。
-        //   没插模块也不会报错：任务每 2 秒重试一次初始化，期间不拦截电机。
+        InitializeSpi();
+        InitializeSt7789Display();
+        InitializeTofI2c();
+        // 测距安全层（防碰撞 + 防跌落）：未接 VL53L0X 时自动进入 kNoSensor，不拦截电机
         DistanceGuard::Instance().Start(motor_, display_i2c_bus_);
         Motor2WD::SetForwardBlockHook(&DistanceGuardBlocksForward);
         // 起一个**独立于 ramp 状态机**的常驻安全复查（50ms）。
@@ -1135,6 +1134,7 @@ public:
     }
 
     virtual Display* GetDisplay() override { return display_; }
+    virtual Backlight* GetBacklight() override { return backlight_; }
 
     // 给 C 风格弱符号 HandleMotorActionForEmotion() 用
     Motor2WD* motor_for_emotion() { return motor_; }

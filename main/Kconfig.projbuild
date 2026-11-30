@@ -122,7 +122,7 @@ choice BOARD_TYPE
     # ⚠️ 本仓库只保留 C3 小车一个板型，默认值必须指向它。
     #    原先默认的 BREAD_COMPACT_WIFI 已被删除，若还用旧默认值，
     #    别人 clone 后首次生成的 sdkconfig 会指向不存在的板型目录 → 编译失败。
-    default BOARD_TYPE_QEBABE_XIAOCHE_C3
+    default BOARD_TYPE_XIAOZHI_CAR_S3
     help
         Board type. 开发板类型
     config BOARD_TYPE_BREAD_COMPACT_WIFI
@@ -356,7 +356,7 @@ choice BOARD_TYPE
     config BOARD_TYPE_QEBABE_XIAOCHE_TFT
         bool "Qebabe Xiaoche (ST7789 240x240 TFT)"
         depends on IDF_TARGET_ESP32S3
-    config BOARD_TYPE_QEBABE_XIAOCHE_C3
+    config BOARD_TYPE_XIAOZHI_CAR_S3
         bool "Qebabe Xiaoche C3 (12 IO 精简版: SSD1306 + I2S Simplex + 4 电机)"
         depends on IDF_TARGET_ESP32C3
     config BOARD_TYPE_MOVECALL_MOJI2_ESP32C5
