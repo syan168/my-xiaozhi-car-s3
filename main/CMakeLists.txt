@@ -76,8 +76,8 @@ set(EMOTE_RESOLUTION "320_240")
 
 # Add board files according to BOARD_TYPE
 # Set default assets if the board uses partition table V2
-if(CONFIG_BOARD_TYPE_QEBABE_XIAOCHE_C3)
-    set(BOARD_TYPE "qebabe-xiaoche-c3")
+if(CONFIG_BOARD_TYPE_XIAOZHI_CAR_S3)
+    set(BOARD_TYPE "xiaozhi-car-s3")
     set(BUILTIN_TEXT_FONT font_puhui_basic_14_1)
     set(BUILTIN_ICON_FONT font_awesome_14_1)
     # C3 板子不画大表情，emoji 资源完全不需要
