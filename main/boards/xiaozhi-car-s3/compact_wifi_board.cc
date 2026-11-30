@@ -298,100 +298,65 @@ private:
     esp_lcd_panel_io_handle_t panel_io_ = nullptr;
     esp_lcd_panel_handle_t panel_ = nullptr;
     Display* display_ = nullptr;
+    PwmBacklight* backlight_ = nullptr;
     Motor2WD* motor_ = nullptr;
-    bool oled_recovery_started_ = false;   // 屏幕自愈任务只起一次
-    int boot_line_state_ = -1;             // 建总线后 5ms 的原始 SDA/SCL 电平
-    int line_after_unstick_ = -1;          // 开机抖完 9 个时钟、总线还没建时的电平
 
-    void InitializeDisplayI2c() {
-        // 上电时先抖开总线：上次断电/干扰可能让从机卡在半个字节里，
-        //   它就一直拉着 SDA/SCL 等剩下的时钟 → 后面 probe 全 timeout。
-        //   必须在 i2c_new_master_bus 之前做（那时引脚还是普通 GPIO）。
-        UnstickI2cBusColdBoot();
-        line_after_unstick_ = I2cLineState();   // 引脚已配上拉，这次读数有效
+    void InitializeSpi() {
+        spi_bus_config_t buscfg = {};
+        buscfg.mosi_io_num = DISPLAY_SPI_MOSI_PIN;
+        buscfg.miso_io_num = GPIO_NUM_NC;
+        buscfg.sclk_io_num = DISPLAY_SPI_CLK_PIN;
+        buscfg.quadwp_io_num = GPIO_NUM_NC;
+        buscfg.quadhd_io_num = GPIO_NUM_NC;
+        buscfg.max_transfer_sz = DISPLAY_WIDTH * DISPLAY_HEIGHT * sizeof(uint16_t);
+        ESP_ERROR_CHECK(spi_bus_initialize(SPI3_HOST, &buscfg, SPI_DMA_CH_AUTO));
+    }
+
+    void InitializeSt7789Display() {
+        esp_lcd_panel_io_spi_config_t io_config = {};
+        io_config.cs_gpio_num = DISPLAY_CS_PIN;
+        io_config.dc_gpio_num = DISPLAY_DC_PIN;
+        io_config.spi_mode = 0;
+        io_config.pclk_hz = 40 * 1000 * 1000;
+        io_config.trans_queue_depth = 10;
+        io_config.lcd_cmd_bits = 8;
+        io_config.lcd_param_bits = 8;
+        ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi(SPI3_HOST, &io_config, &panel_io_));
+
+        esp_lcd_panel_dev_config_t panel_config = {};
+        panel_config.reset_gpio_num = DISPLAY_RST_PIN;
+        panel_config.rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB;
+        panel_config.bits_per_pixel = 16;
+        ESP_ERROR_CHECK(esp_lcd_new_panel_st7789(panel_io_, &panel_config, &panel_));
+
+        ESP_ERROR_CHECK(esp_lcd_panel_reset(panel_));
+        ESP_ERROR_CHECK(esp_lcd_panel_init(panel_));
+        ESP_ERROR_CHECK(esp_lcd_panel_invert_color(panel_, true));
+        ESP_ERROR_CHECK(esp_lcd_panel_swap_xy(panel_, DISPLAY_SWAP_XY));
+        ESP_ERROR_CHECK(esp_lcd_panel_mirror(panel_, DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y));
+
+        display_ = new SpiLcdDisplay(panel_io_, panel_,
+                                     DISPLAY_WIDTH, DISPLAY_HEIGHT,
+                                     DISPLAY_OFFSET_X, DISPLAY_OFFSET_Y,
+                                     DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y, DISPLAY_SWAP_XY);
+        backlight_ = new PwmBacklight(DISPLAY_BACKLIGHT_PIN, DISPLAY_BACKLIGHT_OUTPUT_INVERT);
+        backlight_->RestoreBrightness();
+    }
+
+    void InitializeTofI2c() {
         i2c_master_bus_config_t bus_config = {};
         bus_config.i2c_port = (i2c_port_t)0;
-        bus_config.sda_io_num = DISPLAY_SDA_PIN;
-        bus_config.scl_io_num = DISPLAY_SCL_PIN;
+        bus_config.sda_io_num = TOF_I2C_SDA_PIN;
+        bus_config.scl_io_num = TOF_I2C_SCL_PIN;
         bus_config.clk_source = I2C_CLK_SRC_DEFAULT;
         bus_config.glitch_ignore_cnt = 7;
         bus_config.trans_queue_depth = 0;
         bus_config.flags.enable_internal_pullup = 1;
         ESP_ERROR_CHECK(i2c_new_master_bus(&bus_config, &display_i2c_bus_));
-        // 建总线后立刻采一次电平 —— 此刻一个事务都还没发生。
-        //   若这时就 SCL=0 → 开机就被外部拉死（模块没供电 / 接线反 / 短地）；
-        //   若这时是 1、运行中才变 0 → 是 I2C 外设自己卡住（另一类问题）。
-        vTaskDelay(pdMS_TO_TICKS(5));
-        boot_line_state_ = I2cLineState();
-        ESP_LOGW(TAG, "I2C idle lines after bus init: %s", LineStateText(boot_line_state_));
     }
 
-    // ── 物理电平诊断（只读，绝不动 I2C 状态机）─────────────────────
-    //   IDF 的 i2c 驱动用 GPIO 矩阵（PIN_FUNC_GPIO + gpio_input_enable +
-    //   开漏输出）配置 SDA/SCL，所以 gpio_get_level() 读到的就是真实线电平。
-    //   空闲时两根线必须都是 1（模块上拉 + 这里开的内部上拉 45k）。
-    //   读到 0 只有两种可能，固件都救不了，别再调速率/时序：
-    //     ① 线被短到 GND；② 某个从设备没供电 —— 未上电芯片的 ESD 保护
-    //        二极管会把 SDA/SCL 钳在低电平，整条总线一起死。
-    //   这就是"插上屏幕后连测距也不 ACK / i2c.master: clear bus failed"的典型成因。
-    int I2cLineState() {   // bit1 = SDA, bit0 = SCL
-        int sda = gpio_get_level((gpio_num_t)DISPLAY_SDA_PIN);
-        int scl = gpio_get_level((gpio_num_t)DISPLAY_SCL_PIN);
-        return (sda << 1) | scl;
-    }
-
-    static const char* LineStateText(int st) {
-        if (st < 0) return "unknown";
-        switch (st) {
-            case 3:  return "SDA=1 SCL=1 (idle, ok)";
-            case 1:  return "SDA=0 SCL=1 (SDA held low!)";
-            case 2:  return "SDA=1 SCL=0 (SCL held low!)";
-            default: return "SDA=0 SCL=0 (both held low!!)";
-        }
-    }
-
-    // ── 开机前解总线死锁：只用 GPIO 打 9 个 SCL，再补一个 STOP ──────────
-    //   为什么不用 i2c_master_bus_reset()：见 InitializeSsd1306Display 里的警示，
-    //   这个版本它会返回 ESP_ERR_INVALID_STATE 并把状态弄得更坏。
-    //   死锁成因：从机（SSD1306/VL53L0X）在半个字节中间被干扰打断，它就一直
-    //   等剩下的时钟、把 SDA 拉低不放 → 主机后面每个事务都 timeout，日志是
-    //   `probe device timeout` + `clear bus failed`。解药就是给它 9 个时钟。
-    // ⚠️⚠️ 只能在 i2c_new_master_bus() **之前**调用（此时引脚是自由 GPIO）。
-    //   2026-10-19 实测：运行期把引脚从 I2C 外设手里抢过来抖时钟 → 外设收到
-    //   假的边沿触发 RX FIFO 中断，ISR 里拿着过期指针写数据 →
-    //   `Guru Meditation (Store access fault)` @ i2c_isr_receive_handler，
-    //   19 秒一次稳定重启。所以运行期【绝不】动引脚，宁可等用户插紧线。
-    void UnstickI2cBusColdBoot() {
-        const auto sda = (gpio_num_t)DISPLAY_SDA_PIN;
-        const auto scl = (gpio_num_t)DISPLAY_SCL_PIN;
-        gpio_config_t io = {};
-        io.pin_bit_mask = (1ULL << (int)sda) | (1ULL << (int)scl);
-        io.mode = GPIO_MODE_INPUT_OUTPUT_OD;
-        io.pull_up_en = GPIO_PULLUP_ENABLE;
-        io.pull_down_en = GPIO_PULLDOWN_DISABLE;
-        io.intr_type = GPIO_INTR_DISABLE;
-        gpio_config(&io);
-        gpio_set_level(sda, 1);
-        gpio_set_level(scl, 1);
-        esp_rom_delay_us(10);
-        for (int i = 0; i < 9; ++i) {          // 9 个时钟把半个字节吐完
-            gpio_set_level(scl, 0); esp_rom_delay_us(5);
-            gpio_set_level(scl, 1); esp_rom_delay_us(5);
-        }
-        gpio_set_level(sda, 0); esp_rom_delay_us(5);   // 补一个 STOP：
-        gpio_set_level(scl, 0); esp_rom_delay_us(5);   //   SCL 低 → 高 → SDA 低 → 高
-        gpio_set_level(scl, 1); esp_rom_delay_us(5);
-        gpio_set_level(sda, 1); esp_rom_delay_us(5);
-        // 引脚状态交给后面的 i2c_new_master_bus 重新配置，这里不用还原信号
-    }
-
-    // 全总线扫描（诊断用）：把 0x08~0x77 里所有 ACK 的地址打出来。
-    //   0x29 = VL53L0X，0x3C/0x3D = SSD1306。
-    //   如果只看到 0x29、看不到 0x3C → 屏幕那侧的线/电源/模块真的有问题，
-    //   不要再怀疑固件（同一根线上 0x29 能通就证明总线与上拉是好的）。
     void ScanI2CBus() {
-        ESP_LOGW(TAG, "--- I2C scan start (SDA=%d SCL=%d) ---", (int)DISPLAY_SDA_PIN,
-                 (int)DISPLAY_SCL_PIN);
+        ESP_LOGW(TAG, "--- I2C scan start (SDA=%d SCL=%d) ---", (int)TOF_I2C_SDA_PIN, (int)TOF_I2C_SCL_PIN);
         int found = 0;
         for (uint8_t a = 0x08; a < 0x78; ++a) {
             if (i2c_master_probe(display_i2c_bus_, a, 50) == ESP_OK) {
@@ -402,242 +367,6 @@ private:
         ESP_LOGW(TAG, "--- I2C scan done, %d device(s) ---", found);
     }
 
-    void InitializeSsd1306Display() {
-        // ⚠️ 2026-10-19：reflash 后 RTS 复位，OLED 自己还在内部上电复位里，
-        //   这时候往 0x3C 写 init 命令会 NACK → panel_init 失败 → 走
-        //   OledDisplay(nullptr,nullptr) 占位分支：渲染照跑、PushFrame 直接 return，
-        //   **屏幕就永远停在上一次开机残留的画面上**（用户看到"卡在 WiFi..."、
-        //   上一次是"元素乱套"，其实都是这个）。
-        //   这里先等 OLED 上电稳定，再反复探测 0x3C，确认真在线才建 panel。
-        vTaskDelay(pdMS_TO_TICKS(80));
-        // ⚠️⚠️ 绝对不要在这里调 i2c_master_bus_reset()（2026-10-19 血的教训）：
-        //   它在"总线上已有设备"时返回 ESP_ERR_INVALID_STATE，但**已经把总线状态弄坏**，
-        //   之后连测距模块也 probe timeout。任何情况下都别再调这个 API。
-        // 有些 SSD1306 模块的地址跳线是 0x3D，两个都探一下（之前只会试 0x3C）
-        uint8_t oled_addr = 0x3C;
-        bool acked = false;
-        // 实测这块屏上电到能 ACK 要接近 1 秒（0x29 早就通了它还没醒），
-        //   所以给到 12 次 × 80ms ≈ 1s；再晚就交给后台自愈任务接管。
-        for (int i = 0; i < 12 && !acked; ++i) {
-            // 区分两种失败（这是判断"软件 or 硬件"的唯一依据）：
-            //   ESP_ERR_NOT_FOUND = 从机回了 NACK  → 线是好的，只是该地址没设备
-            //   ESP_ERR_TIMEOUT   = SCL 被拉住不放（>20ms）→ 总线物理卡死
-            esp_err_t e3c = i2c_master_probe(display_i2c_bus_, 0x3C, 20);
-            if (e3c == ESP_OK) {
-                oled_addr = 0x3C; acked = true; break;
-            }
-            esp_err_t e3d = i2c_master_probe(display_i2c_bus_, 0x3D, 20);
-            if (e3d == ESP_OK) {
-                oled_addr = 0x3D; acked = true; break;
-            }
-            int lines = I2cLineState();
-            ESP_LOGW(TAG, "OLED no ACK (attempt %d/6): 0x3C=%s 0x3D=%s | %s",
-                     i + 1, esp_err_to_name(e3c), esp_err_to_name(e3d), LineStateText(lines));
-            if ((lines & 0x3) != 0x3) {
-                // 线被钳在低电平 → 再探 5 次也只是白等 5×(2×20ms) 超时
-                ESP_LOGE(TAG, "I2C 线被拉死在低电平！查 OLED/GY-530 的 VCC/GND 是否真的接上"
-                              "（模块不上电会把总线钳死）、SDA(GPIO%d)/SCL(GPIO%d) 是否短地。"
-                              "拔掉 OLED 再上电，0x29 若恢复 → 就是屏模块/它的接线问题",
-                         (int)DISPLAY_SDA_PIN, (int)DISPLAY_SCL_PIN);
-                break;
-            }
-            vTaskDelay(pdMS_TO_TICKS(80));
-        }
-        if (acked) {
-            ESP_LOGI(TAG, "OLED ACK ok at 0x%02X, creating panel", oled_addr);
-        } else {
-            // 探测不到也别急着放弃：可能是上拉/线长问题，仍然走正常流程试一次
-            ESP_LOGE(TAG, "OLED still no ACK at 0x3C/0x3D after retries — will try anyway");
-            ESP_LOGE(TAG, "  lines now: %s | after unstick: %s | after bus init: %s",
-                     LineStateText(I2cLineState()), LineStateText(line_after_unstick_),
-                     LineStateText(boot_line_state_));
-        }
-
-        esp_lcd_panel_io_i2c_config_t io_config = {};
-        io_config.dev_addr = oled_addr;
-        io_config.control_phase_bytes = 1;
-        io_config.dc_bit_offset = 6;
-        io_config.lcd_cmd_bits = 8;
-        io_config.lcd_param_bits = 8;
-        // 400k → 200k：同一根总线上还有 VL53L0X 每 10~28ms 一次事务，
-        //   400k 下实测 OLED 整帧写（1024B）偶发 NACK（SSD1306_CMD_SET_COLUMN_RANGE
-        //   failed）。降到 200k 后整帧约 46ms，150ms 周期仍够用，稳定性明显好。
-        // 100k：这块屏 + 现有杜邦线/内部上拉在 200k 下仍会偶发 NACK 和花屏
-        //   （花屏 = 命令成功但数据部分失败，写到了错误的光标位置）。
-        //   100k 下整帧 1024B ≈ 92ms，所以刷屏周期同时放宽到 250ms。
-        io_config.scl_speed_hz = 100 * 1000;
-        esp_err_t err = esp_lcd_new_panel_io_i2c_v2(display_i2c_bus_, &io_config, &panel_io_);
-        if (err != ESP_OK) {
-            ESP_LOGE(TAG, "panel_io create failed (%s), skip OLED", esp_err_to_name(err));
-            return;
-        }
-
-        esp_lcd_panel_dev_config_t panel_config = {};
-        panel_config.reset_gpio_num = -1;
-        panel_config.bits_per_pixel = 1;
-        esp_lcd_panel_ssd1306_config_t ssd1306_config = {
-            .height = (uint8_t)DISPLAY_HEIGHT,
-        };
-        panel_config.vendor_config = &ssd1306_config;
-        err = esp_lcd_new_panel_ssd1306(panel_io_, &panel_config, &panel_);
-        if (err != ESP_OK) {
-            ESP_LOGE(TAG, "ssd1306 create failed (%s), skip OLED", esp_err_to_name(err));
-            return;
-        }
-
-        // ⚠️ 关键：panel_init 会真的往 0x3C 写命令，无 OLED 时 I2C 无 ACK
-        //    不能 ESP_ERROR_CHECK，否则 abort + 看门狗重启死循环
-        err = esp_lcd_panel_init(panel_);
-        // 第一次 NACK 不代表屏坏（上电时序 / 总线毛刺），再给两次机会
-        for (int attempt = 0; err != ESP_OK && attempt < 2; ++attempt) {
-            ESP_LOGW(TAG, "OLED panel_init retry %d (%s)", attempt + 1, esp_err_to_name(err));
-            vTaskDelay(pdMS_TO_TICKS(100));
-            err = esp_lcd_panel_init(panel_);
-        }
-        if (err != ESP_OK) {
-            ESP_LOGE(TAG, "OLED panel_init failed (%s) — no display on I2C bus. "
-                          "降级为无显示模式（OledDisplay(nullptr, nullptr) 占位）",
-                     esp_err_to_name(err));
-            // 清理已分配的资源
-            esp_lcd_panel_del(panel_);
-            esp_lcd_panel_io_del(panel_io_);
-            panel_ = nullptr;
-            panel_io_ = nullptr;
-            // ⚠️ 2026-10-19 关键修复：**不要删 I2C 总线**。
-            //   OLED 偶尔 panel_init 失败（接触/上电时序），但总线本身是好的，
-            //   测距模块（VL53L0X@0x29）还挂在上面。原来这里 i2c_del_master_bus +
-            //   置 nullptr，导致 DistanceGuard 的 bus_ 为空 → 整个防碰撞/防跌落
-            //   静默失效（日志只剩一条 "I2C bus is null"）。
-            //   ESP32-C3 只有一个 I2C 控制器，删了也重建不回来。
-            // display_i2c_bus_ 保留给测距用。
-            // 仍创建一个 OledDisplay(nullptr, nullptr) 占位 —— 这样 application.cc
-            // 调 display->SetEmotion / SetStatus / ShowNotification 不会 segfault
-            // (OledDisplay 内部已支持 panel_=nullptr：PushFrame 立即返回，Lock
-            //  也判 nullptr；其他方法都基于 fb_ 栈数组，panel 没参与)
-            display_ = new OledDisplay(nullptr, nullptr,
-                                       DISPLAY_WIDTH, DISPLAY_HEIGHT,
-                                       DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y);
-            // 后台每 5s 重探一次：线/供电恢复后自动接管，不用重启
-            StartOledRecovery();
-            return;
-        }
-
-        // ⚠️ 关键 bug 修复：esp_lcd_panel_ssd1306 的 init() 函数（v5.5.x）只配置了
-        //    charge pump / multiplex / COM pins，但**没有发 0xAF (DISP_ON)**！
-        //    结果 RAM 写满了但屏幕一直黑屏。手动补一行打开显示。
-        //    参数 true = DISP_ON；false = DISP_OFF（API 名字易混淆）
-        esp_err_t on_ret = esp_lcd_panel_disp_on_off(panel_, true);
-        if (on_ret != ESP_OK) {
-            ESP_LOGW(TAG, "esp_lcd_panel_disp_on_off returned %s", esp_err_to_name(on_ret));
-        }
-
-        display_ = new OledDisplay(panel_io_, panel_, DISPLAY_WIDTH, DISPLAY_HEIGHT,
-                                   DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y);
-    }
-
-    // 运行期重建面板（自愈用）：io + panel + init + DISP_ON，成功返回 true
-    bool TryCreateOledPanel(uint8_t addr) {
-        esp_lcd_panel_io_i2c_config_t io_config = {};
-        io_config.dev_addr = addr;
-        io_config.control_phase_bytes = 1;
-        io_config.dc_bit_offset = 6;
-        io_config.lcd_cmd_bits = 8;
-        io_config.lcd_param_bits = 8;
-        io_config.scl_speed_hz = 100 * 1000;
-        if (esp_lcd_new_panel_io_i2c_v2(display_i2c_bus_, &io_config, &panel_io_) != ESP_OK) {
-            panel_io_ = nullptr;
-            return false;
-        }
-        esp_lcd_panel_dev_config_t panel_config = {};
-        panel_config.reset_gpio_num = -1;
-        panel_config.bits_per_pixel = 1;
-        esp_lcd_panel_ssd1306_config_t ssd1306_config = {
-            .height = (uint8_t)DISPLAY_HEIGHT,
-        };
-        panel_config.vendor_config = &ssd1306_config;
-        if (esp_lcd_new_panel_ssd1306(panel_io_, &panel_config, &panel_) != ESP_OK) {
-            esp_lcd_panel_io_del(panel_io_);
-            panel_io_ = nullptr;
-            panel_ = nullptr;
-            return false;
-        }
-        esp_err_t err = esp_lcd_panel_init(panel_);
-        if (err != ESP_OK) {
-            vTaskDelay(pdMS_TO_TICKS(100));
-            err = esp_lcd_panel_init(panel_);
-        }
-        if (err != ESP_OK) {
-            esp_lcd_panel_del(panel_);
-            esp_lcd_panel_io_del(panel_io_);
-            panel_ = nullptr;
-            panel_io_ = nullptr;
-            return false;
-        }
-        esp_lcd_panel_disp_on_off(panel_, true);   // v5.5.x init 不发 DISP_ON
-        return true;
-    }
-
-    // 屏幕自愈：开机时 OLED 不 ACK（接线/供电/上电时序）会导致整个会话都没显示。
-    //   每 5s 重探 0x3C / 0x3D，一旦有 ACK 就重建面板并 AttachPanel 接管，
-    //   用户重新插好线即可恢复，不用重启。
-    void StartOledRecovery() {
-        if (oled_recovery_started_) return;
-        oled_recovery_started_ = true;
-        xTaskCreate([](void* arg) {
-            auto* self = static_cast<CompactWifiBoard*>(arg);
-            // 前 60 秒每 2s 试一次（实测屏幕可能开机十几秒后才开始 ACK，
-            //   等太久用户会以为彻底坏了）；之后每 10s 一次，长期兜底。
-            int fast_left = 30;
-            for (;;) {
-                vTaskDelay(pdMS_TO_TICKS(fast_left > 0 ? 2000 : 10000));
-                if (fast_left > 0) fast_left--;
-                if (self->display_i2c_bus_ == nullptr) continue;
-                auto* od = static_cast<OledDisplay*>(self->display_);
-                if (!od || !od->NeedsPanelRepair()) continue;   // 屏好好的就别动
-                // 先摘掉渲染侧指针，再释放底层资源，避免推帧时用已释放句柄
-                od->DetachPanel();
-                if (self->panel_) { esp_lcd_panel_del(self->panel_); self->panel_ = nullptr; }
-                if (self->panel_io_) { esp_lcd_panel_io_del(self->panel_io_); self->panel_io_ = nullptr; }
-                // ⚠️ 这里不要再调 i2c_master_bus_reset：实测返回 ESP_ERR_INVALID_STATE，
-                //   而且驱动自己会打 E 级日志 —— 每 2 秒一条会刷屏。
-                // 总线被钳低时 probe 只会刷 "probe device timeout" / "clear bus failed"，
-                //   先读电平，不 OK 就静默跳过（30s 提示一次），别去打扰一根坏掉的总线。
-                // ⚠️ 运行期【不要】去抖时钟救总线：2026-10-19 实测，
-                //   把引脚从 I2C 外设手里抢过来会让外设收到假边沿 →
-                //   ISR 拿过期指针写入 → Store access fault，十几秒一次重启。
-                //   线被钳低时只读电平 + 10s 重试，等用户把线插好。
-                int lines = self->I2cLineState();
-                if ((lines & 0x3) != 0x3) {
-                    static int64_t last_warn_ms = 0;
-                    int64_t now_ms = esp_timer_get_time() / 1000;
-                    if (now_ms - last_warn_ms > 30000) {
-                        last_warn_ms = now_ms;
-                        ESP_LOGW(TAG, "oled_recover: %s | after unstick: %s | after bus init: %s"
-                                      " — 接线/供电问题，软件不再重试",
-                                 LineStateText(lines),
-                                 LineStateText(self->line_after_unstick_),
-                                 LineStateText(self->boot_line_state_));
-                    }
-                    continue;
-                }
-                uint8_t addr = 0;
-                if (i2c_master_probe(self->display_i2c_bus_, 0x3C, 10) == ESP_OK) addr = 0x3C;
-                else if (i2c_master_probe(self->display_i2c_bus_, 0x3D, 10) == ESP_OK) addr = 0x3D;
-                if (addr == 0) continue;
-                ESP_LOGW(TAG, "OLED responded at 0x%02X, rebuilding panel", addr);
-                if (!self->TryCreateOledPanel(addr)) continue;
-                od->AttachPanel(self->panel_io_, self->panel_);
-            }
-        }, "oled_recover", 3072, this, 2, nullptr);
-    }
-
-    // ── 距离传感器探测（VL53L0X @ 0x29）──────────────────────────────
-    //   ⚠️ ESP32-C3 只有 1 个 I2C 控制器（I2C_NUM_0），已被 OLED 占用，
-    //      所以这里【必须】复用 display_i2c_bus_，绝不能新建总线 ——
-    //      再调 i2c_new_master_bus(I2C_NUM_0) 会返回 ESP_ERR_INVALID_STATE。
-    //      这正是"S3 板装距离传感器与屏幕共用总线冲突"最可能的成因。
-    //   VL53L0X 与 SSD1306 地址不同（0x29 vs 0x3C），可共存于同一总线。
-    //   本函数只验证"在不在"（读 MODEL_ID），真正的连续测距等模块到货再接。
     std::string ProbeDistanceSensor() {
         if (display_i2c_bus_ == nullptr) {
             return "{\"found\":false,\"err\":\"i2c bus not initialized\"}";
