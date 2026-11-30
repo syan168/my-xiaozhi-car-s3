@@ -20,7 +20,7 @@ jobs:
         shell: bash
         run: |
           . /opt/esp/idf/export.sh
-          python scripts/release.py xiaozhi-car-s3 --name xiaozhi_car_s3
+          python scripts/release.py xiaozhi-car-s3 --name xiaozhi-car-s3
 
       - name: Upload Merged Binary
         uses: actions/upload-artifact@v4
