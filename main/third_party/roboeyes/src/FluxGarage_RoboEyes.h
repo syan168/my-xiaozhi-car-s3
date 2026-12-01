@@ -30,9 +30,9 @@
 #include <cstdint>
 typedef uint8_t byte;
 
-// Display colors
-uint8_t BGCOLOR = 0; // background and overlays
-uint8_t MAINCOLOR = 1; // drawings
+// Display colors (inline to avoid ODR multiple definition across TUs)
+inline uint8_t BGCOLOR = 0; // background and overlays
+inline uint8_t MAINCOLOR = 1; // drawings
 
 // For mood type switch
 #define DEFAULT 0
