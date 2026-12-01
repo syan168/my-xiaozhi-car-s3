@@ -168,7 +168,7 @@ private:
     void SetDutyRaw(ledc_channel_t ch, int pct) {
         if (!pwm_initialized_) return;
         pct = CapDuty(pct);
-        const int idx = (int)ch;                    // kChLF..kChRB = CHANNEL_0..3
+        const int idx = (int)ch - (int)kChLF;       // kChLF..kChRB 映射回 0..3
         const bool tracked = (idx >= 0 && idx < 4);
         if (tracked) {
             if (duty_cache_[idx] == pct) return;
@@ -501,10 +501,11 @@ private:
         StartRampTimer();
     }
 
-    static constexpr ledc_channel_t kChLF = LEDC_CHANNEL_0;
-    static constexpr ledc_channel_t kChLB = LEDC_CHANNEL_1;
-    static constexpr ledc_channel_t kChRF = LEDC_CHANNEL_2;
-    static constexpr ledc_channel_t kChRB = LEDC_CHANNEL_3;
+    // 避开 PwmBacklight 使用的 LEDC_CHANNEL_0（ESP32-S3 共有 LEDC_CHANNEL_0..7）
+    static constexpr ledc_channel_t kChLF = LEDC_CHANNEL_4;
+    static constexpr ledc_channel_t kChLB = LEDC_CHANNEL_5;
+    static constexpr ledc_channel_t kChRF = LEDC_CHANNEL_6;
+    static constexpr ledc_channel_t kChRB = LEDC_CHANNEL_7;
 
 public:
     // ─── 前进拦截钩子（防碰撞 / 防跌落安全层注册）─────────────────────

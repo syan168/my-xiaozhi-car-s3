@@ -483,11 +483,10 @@ private:
 
         boot_button_.OnDoubleClick([this]() {
             if (display_ == nullptr) return;
-            static bool chat_text = false;
-            chat_text = !chat_text;
+            Settings settings("ui", true);
+            bool chat_text = (settings.GetInt("chat_text", 0) == 0);
+            settings.SetInt("chat_text", chat_text ? 1 : 0);
             display_->SetChatTextMode(chat_text);
-            Settings settings("display", true);
-            settings.SetBool("chat_text", chat_text);
             ESP_LOGI(TAG, "BOOT 双击：屏幕模式 -> %s", chat_text ? "文字" : "表情");
         });
     }

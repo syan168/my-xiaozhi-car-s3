@@ -36,6 +36,7 @@ protected:
     esp_timer_handle_t preview_timer_ = nullptr;
     std::unique_ptr<LvglImage> preview_image_cached_ = nullptr;
     bool hide_subtitle_ = false;  // Control whether to hide chat messages/subtitles
+    bool chat_text_mode_ = false; // Whether to show chat text during active conversation
 
     // emotion-ball 风格动画表情
     EmotionEyes* emotion_eyes_ = nullptr;
@@ -76,6 +77,8 @@ public:
     
     // Set whether to hide chat messages/subtitles
     virtual void SetHideSubtitle(bool hide);
+    virtual void SetChatTextMode(bool text_mode) override;
+    virtual bool WantsChatText() const override { return chat_text_mode_; }
 };
 
 // SPI LCD display

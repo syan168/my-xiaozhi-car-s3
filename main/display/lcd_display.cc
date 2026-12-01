@@ -1180,6 +1180,10 @@ void LcdDisplay::ShowClock(bool show) {
         if (animated_emotion_mode_ && emotion_eyes_ != nullptr) {
             emotion_eyes_->SetActive(true);
         }
+        if (bottom_bar_ != nullptr && chat_text_mode_ && !hide_subtitle_) {
+            lv_obj_remove_flag(bottom_bar_, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_move_foreground(bottom_bar_);
+        }
     }
 }
 
@@ -1401,5 +1405,20 @@ void LcdDisplay::SetHideSubtitle(bool hide) {
         } else {
             lv_obj_remove_flag(bottom_bar_, LV_OBJ_FLAG_HIDDEN);
         }
+    }
+}
+
+void LcdDisplay::SetChatTextMode(bool text_mode) {
+    DisplayLockGuard lock(this);
+    chat_text_mode_ = text_mode;
+    if (bottom_bar_ == nullptr) {
+        return;
+    }
+    const bool in_clock = (clock_container_ != nullptr && !lv_obj_has_flag(clock_container_, LV_OBJ_FLAG_HIDDEN));
+    if (!in_clock && chat_text_mode_ && !hide_subtitle_) {
+        lv_obj_remove_flag(bottom_bar_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_move_foreground(bottom_bar_);
+    } else {
+        lv_obj_add_flag(bottom_bar_, LV_OBJ_FLAG_HIDDEN);
     }
 }

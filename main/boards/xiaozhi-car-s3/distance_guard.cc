@@ -100,8 +100,8 @@ void DistanceGuard::Start(Motor2WD* motor, i2c_master_bus_handle_t bus) {
     //   优先级 4 的采样任务被饿住 → 读数变稀甚至停更 → 保护层拿旧值判断
     //   （用户体感："用的还是上一次碰撞的距离"、"跌落失效"）。
     //   采样任务本身只做 I2C 小事务（每帧 ~0.5ms、30Hz），优先级 5 不会拖慢音频。
-    //   栈压到 2560：C3 没有 PSRAM，每 1KB 堆都很关键（tools/list 响应曾因 OOM 崩）。
-    if (xTaskCreate(TaskEntry, "dist_guard", 2560, this, 5, nullptr) != pdPASS) {
+    // S3 内存充裕，使用 4096 字节栈保证任务运行余量
+    if (xTaskCreate(TaskEntry, "dist_guard", 4096, this, 5, nullptr) != pdPASS) {
         ESP_LOGE(TAG, "task create failed");
         started_ = false;
         return;
@@ -258,31 +258,8 @@ void DistanceGuard::Loop() {
             continue;
         }
 
-        // ── 文字模式 → 挂起测距（2026-10-22，定义："文字模式关掉雷达"）──
-        //   文字模式会高频滚动推屏，与 VL53L0X 共用同一条 I2C；采样被挤掉后
-        //   BlocksForward() 因"数据过期(>1500ms)"直接放行，变成时灵时不灵的
-        //   假保护 —— 那比干脆关掉更糟。这里明确停采样，把总线让给屏幕。
-        //   ⚠️ 代价：挂起期间**防跌落也不生效**（BlocksForward 直接放行）。
-        //   ✅ 走基类虚接口 WantsChatText()，不依赖具体屏幕实现类型。
-        {
-            auto* disp = Board::GetInstance().GetDisplay();
-            const bool want_text = (disp != nullptr) && disp->WantsChatText();
-            if (want_text != text_mode_suspended_) {
-                text_mode_suspended_ = want_text;
-                // ⚠️ 别把 `? :` 三元表达式直接塞进 ESP_LOGW：
-                //   宏展开再叠上 CRLF 换行会被切词 → 编译报
-                //   "expected ')' before 'want_text'"。老老实实用 if/else。
-                if (want_text) {
-                    ESP_LOGW(TAG, "进入文字模式 → 挂起激光测距（I2C 让给屏幕滚动），前进不再受距离限制");
-                } else {
-                    ESP_LOGW(TAG, "退出文字模式 → 恢复激光测距");
-                }
-            }
-            if (text_mode_suspended_) {
-                vTaskDelay(pdMS_TO_TICKS(300));
-                continue;
-            }
-        }
+        // S3 版屏幕走独立 SPI3_HOST，VL53L0X 独占 I2C 总线，文字模式无需挂起测距
+        text_mode_suspended_ = false;
 
         // ── 已判定"未安装" → 彻底挂起，不碰 I2C ──────────────────────
         //   ⚠️ 必须放在 new 之前：否则每轮都会 new/delete 一次驱动对象，
