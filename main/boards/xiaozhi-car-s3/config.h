@@ -33,13 +33,13 @@
 #define TOF_I2C_SDA_PIN         GPIO_NUM_11
 #define TOF_I2C_SCL_PIN         GPIO_NUM_12
 
-// 1.54 寸 IPS 彩屏 (ST7789 SPI 240x240)
-#define DISPLAY_SPI_CLK_PIN     GPIO_NUM_41
-#define DISPLAY_SPI_MOSI_PIN    GPIO_NUM_42
-#define DISPLAY_RST_PIN         GPIO_NUM_40
-#define DISPLAY_DC_PIN          GPIO_NUM_45
-#define DISPLAY_CS_PIN          GPIO_NUM_47
-#define DISPLAY_BACKLIGHT_PIN   GPIO_NUM_21
+// 1.54 寸 IPS 彩屏 (ST7789 SPI 240x240) - 已对照原理图 V3.0 U13 校准
+#define DISPLAY_SPI_CLK_PIN     GPIO_NUM_21  // SCL
+#define DISPLAY_SPI_MOSI_PIN    GPIO_NUM_47  // SDA
+#define DISPLAY_RST_PIN         GPIO_NUM_45  // RES
+#define DISPLAY_DC_PIN          GPIO_NUM_40  // DC
+#define DISPLAY_CS_PIN          GPIO_NUM_41  // CS
+#define DISPLAY_BACKLIGHT_PIN   GPIO_NUM_42  // BLK
 
 #define DISPLAY_WIDTH           240
 #define DISPLAY_HEIGHT          240
