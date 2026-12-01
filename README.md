@@ -1,142 +1,71 @@
-# 小智语音小车（C3 版）
+# 小智 AI 智能小车（ESP32-S3 四驱版）
 
-![小智语音小车](docs/xiaoche.png)
+基于 [xiaozhi-esp32](https://github.com/78/xiaozhi-esp32) 与 [ZHINENG-xiaoche-C3MINI](https://github.com/mohutubiao/ZHINENG-xiaoche-C3MINI) 深度适配移植的 **ESP32-S3 + 1.54 寸 IPS 彩屏 + 4WD 四驱差速 AI 智能小车**。
 
-基于 [xiaozhi-esp32](https://github.com/78/xiaozhi-esp32) 定制的两轮差速语音小车。
-
-**板型** `qebabe-xiaoche-c3` ｜ **主控** ESP32-C3 ｜ **驱动** MX1508 双 H 桥 ｜ **显示** SSD1306 OLED
+**板型** `xiaozhi-car-s3` ｜ **主控** ESP32-S3-N16R8（16MB Flash + 8MB PSRAM）｜ **驱动** DRV8833（带 STBY 急停）｜ **显示** 1.54" ST7789 IPS 240×240 彩屏
 
 ---
 
-## 1. 它是什么
+## 1. 核心功能
 
-在「语音对话」的基础上加了一整套动作系统：
-
-- **语音指挥**：说「往前走」「跳个舞」「摇摇头」，大模型自己决定调哪个 MCP 工具、用什么参数
-- **网页遥控**：手机浏览器打开设备 IP，双摇杆实时驾驶，可调速度上限
-- **OLED 表情**：一双会眨眼、会追焦、能表达情绪的眼睛，说话时嘴巴开合，待机显示时钟
-- **单键三用**：BOOT 键 = 唤醒 / 打断播报 / 退出聆听回时钟
-
-动作分三层：5 个电机原语 → 参数化差速 → 21 个预设动作 + 任意序列编排。细节见 [PROJECT.md](PROJECT.md)。
+- **纯语音免按键唤醒**：开启 AFE + WakeNet9 模型，直接喊 **“你好小智”** 即可唤醒对话。
+- **语音指挥运动**：支持 **“往前走两秒”“后退”“左转”“右转”“转个圈”“跳个舞”“探索模式”** 等自然语言指令，大模型通过 MCP 工具自动编排执行。
+- **待机动态大眼睛**：待机、聆听与说话状态均通过 1.54 寸 IPS 彩屏显示会眨眼、左右张望、随情绪变化的 **RoboEyes 动态眼睛**。
+- **手机网页双摇杆遥控**：连上 Wi-Fi 后设备在 80 端口启动 Web 服务，手机浏览器访问小车 IP 即可用双摇杆实时驾驶、调节全局速度上限与修正转向。
+- **双电源物理隔离**：主控与电机动力独立供电、公共地互联，配有 470µF 储能电容与 10kΩ STBY 硬件下拉，杜绝上电抽搐和掉电重启。
+- **无传感器兼容**：未接入 VL53L0X 激光避障模块时自动进入 `kNoSensor` 状态放行前进；接入后重启即可自动启用防碰撞与防跌落保护。
 
 ---
 
-## 2. 硬件
+## 2. 硬件配置与引脚定义（对照小智 V3.0 扩展底板原理图）
 
-| 项目 | 型号 / 引脚 |
-|---|---|
-| 主控 | ESP32-C3-MINI1（4MB Flash，单核 160MHz） |
-| 麦克风 | MicroDeer I2S 模块（SCK=4, WS=5, SD=6） |
-| 功放 | I2S 输出（BCLK=10, LRCK=20, DIN=21） |
-| 显示 | 0.96" SSD1306 128×64（I2C：SCL=8, SDA=9，地址 0x3C） |
-| 电机驱动 | HW-358 / MX1508 双 H 桥（无 ENA/ENB，4 线直控） |
-| 电机 | 左右各一个 DC 减速电机，差速转向 |
-| 按键 | 板载 BOOT 键（GPIO0，active_low） |
-| 供电 | 单节锂电池 + LDO |
+| 模块 | 引脚 / 端口 | 详细说明 |
+| :--- | :--- | :--- |
+| **主控核心** | ESP32-S3-N16R8 | 双核 240MHz，16MB Flash，8MB Octal PSRAM |
+| **1.54" IPS 彩屏 (`U13`)** | `SCL=21, SDA=47, RES=45, DC=40, CS=41, BLK=42` | ST7789 SPI 驱动（240×240），背光 PWM 使用 `LEDC_CHANNEL_0` |
+| **INMP441 麦克风 (`U9`)** | `WS=4, SCK=5, SD=6` | I2S 数字音频输入（Simplex） |
+| **MAX98357A 功放 (`U3`)** | `DOUT=7, BCLK=15, LRCK=16` | I2S 数字音频输出，驱动喇叭 |
+| **板载交互按键** | `BOOT=0` | 开机按住进配网 / 运行期切换对话状态 |
+| **DRV8833 电机驱动** | `AIN1=18, AIN2=17, BIN1=13, BIN2=10, STBY=9` | 四驱同侧并联差速驱动（`LEDC_CHANNEL_4~7`），`STBY` 接 10kΩ 下拉电阻到 GND |
+| **VL53L0X 激光避障（预留）** | `SDA=11, SCL=12` | I2C 接口（0x29），可随时选装 |
 
-```
-电机  LF=2  LB=1  RF=3  RB=7       (MX1508 IN1~IN4)
-麦克风 SCK=4  WS=5  SD=6
-功放   BCLK=10  LRCK=20  DIN=21
-OLED   SCL=8  SDA=9
-按键   BOOT=0
-```
-
-⚠️ GPIO18/19 是 USB D-/D+，绝对不能用；GPIO20/21 原为 UART console，已让给 I2S（日志走 USB CDC）。
+### 供电架构
+- **主控电源**：3.7V 聚合物锂电池接小智底板 `B+/B-` 接口。
+- **动力电源**：3.7V 14500 锂电池正极串联 `SS12D00` 物理拨动开关接 DRV8833 `VM`，负极接 `GND`；在 `VM–GND` 就近并联 **470µF 16V** 电解电容。
+- **共地要求**：小智底板 `GND` 与 DRV8833 信号 `GND` 必须用导线相连。
 
 ---
 
-## 3. 语音能说什么
+## 3. 手机网页遥控 & 语音指令
 
-| 说法 | 效果 |
-|---|---|
-| 往前走 / 后退 | 直线移动 |
-| 左转 / 右转 | 差速转弯 |
-| 原地转一圈 | 双轮反向 |
-| 跳个舞 / 扭一扭 / 冲锋 | 组合动作 |
-| 停下 | 立即停止 |
-| 点头 / 摇头 | 表情动作 |
-
-还可以带参数，比如「**以 50% 速度前进 3 秒**」。
-
-21 个预设动作的完整清单、差速混控算法、多步序列格式见 [PROJECT.md](PROJECT.md) 第 4 节。
+1. **配网**：首次开机手机连接 `Xiaozhi-xxxx` 热点，浏览器打开 `192.168.4.1` 配置 2.4G Wi-Fi。
+2. **唤醒**：直接喊 **“你好小智”**。
+3. **网页遥控**：对小智说 **“你的 IP 地址是多少”**，同局域网下手机浏览器打开 `http://<小车IP>`，点击进入控制页面即可使用双摇杆遥控。
 
 ---
 
-## 4. 网页遥控
+## 4. 编译与烧录
 
-设备连上 WiFi 后自动在 80 端口起服务：
+### 方式一：GitHub Actions 云端自动编译（推荐）
+推送代码至 `main` 分支后，GitHub Actions（基于 `espressif/idf:release-v5.5` 容器）会自动编译并上传成品 `xiaozhi-car-s3-firmware`（内含 `merged-binary.bin`）。
 
-1. 看串口日志里的 `Got IP: 192.168.x.x`
-2. 同一 WiFi 下用手机/电脑浏览器打开 `http://192.168.x.x`
-3. 点页面中间的 **「🎮 进入控制页面」**
-4. 左摇杆控制电机差速，右侧可调速度上限
-
-> 页面初始是锁定态，不点那个按钮是看不到摇杆的。
-
----
-
-## 5. 编译与烧录
-
-环境：**ESP-IDF v5.5.4**，目标芯片 `esp32c3`。
+### 方式二：本地 ESP-IDF 编译
+环境：**ESP-IDF v5.5+**，目标芯片 `esp32s3`：
 
 ```bash
-# 1. 激活 IDF 环境（路径按你自己的安装位置改）
-#   Windows CMD:
-C:\Espressif\frameworks\esp-idf-v5.5.4\export.bat
-#   PowerShell:
-. C:\Espressif\frameworks\esp-idf-v5.5.4\export.ps1
-
-# 2. 进入项目根目录，编译
-idf.py -B build_c3 build
-
-# 3. 烧录（COM 口按实际改）
-idf.py -B build_c3 -p COM3 flash
+python scripts/release.py xiaozhi-car-s3 --name xiaozhi-car-s3
 ```
 
-**开箱即用**：`sdkconfig.defaults` 里已经固定了板型 `qebabe-xiaoche-c3`，不需要进 menuconfig 选板子。
+### 一键烧录合并固件
+使用 `esptool` 将编译好的 `merged-binary.bin` 从 `0x0` 地址写入（端口按实际修改）：
 
-首次编译会自动拉取 `managed_components` 依赖（需要联网）。
-
-> 本仓库只保留 C3 这一个板型，上游 xiaozhi-esp32 的其它几十款板卡已全部移除，`main/boards/` 下只有 `common/` 和 `qebabe-xiaoche-c3/`。
-
----
-
-## 6. 目录结构
-
-```
-main/
-├── boards/
-│   ├── qebabe-xiaoche-c3/   ← 整车逻辑：电机、动作、OLED、距离传感器
-│   └── common/              ← 公共板级基类
-├── web_server/              ← 内置网页遥控服务
-├── display/                 ← RoboEyes 眼睛动画 + OLED 渲染
-├── assets/                  ← 音效、字体
-└── ...
+```bash
+esptool --chip esp32s3 --port COM8 --baud 921600 write-flash -z 0x0 merged-binary.bin
 ```
 
 ---
 
-## 7. 开源地址
+## 5. 致谢与许可证
 
-🔗 [GitHub 仓库](https://github.com/mohutubiao/ZHINENG-xiaoche-C3MINI)
-
----
-
-## 8. 许可证
-
-本项目以 **GNU General Public License v3.0** 发布，全文见 [LICENSE](LICENSE)。
-
-之所以是 GPL-3.0：眼睛动画使用了 GPL-3.0 的 [RoboEyes](main/third_party/roboeyes/)，
-按 GPL 的传染性，整个固件作为衍生作品一并以 GPL-3.0 发布。
-
-- 基于 [xiaozhi-esp32](https://github.com/78/xiaozhi-esp32)（MIT 许可）定制，上游版权声明已完整保留在 [NOTICE](NOTICE)
-- 第三方代码与素材（RoboEyes / Adafruit GFX / Twemoji / 字体 / 音频）的授权说明同样见 [NOTICE](NOTICE)
-
-一句话：**可以自由使用、修改、分发，但分发衍生作品时必须同样以 GPL-3.0 开源。**
-
----
-
-## 9. 交流
-
-- 抖音：**创客久久**
+- 基于 [78/xiaozhi-esp32](https://github.com/78/xiaozhi-esp32)（MIT）与 [mohutubiao/ZHINENG-xiaoche-C3MINI](https://github.com/mohutubiao/ZHINENG-xiaoche-C3MINI)（GPL-3.0）二次开发。
+- 本项目遵循 **GNU General Public License v3.0** 开源协议，详见 [LICENSE](LICENSE)。
