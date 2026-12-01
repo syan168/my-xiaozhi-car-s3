@@ -1360,20 +1360,15 @@ void Application::HandleStateChangedEvent() {
 
     // 待机显示时钟，进入对话显示动画表情；
     // 开机 Starting/Activating 阶段保留原有初始化界面（图标 + 状态文字）
-    if (new_state == kDeviceStateUnknown || new_state == kDeviceStateIdle) {
+    if (new_state == kDeviceStateUnknown) {
         display->ShowClock(true);
-    } else if (new_state == kDeviceStateListening || new_state == kDeviceStateSpeaking) {
+    } else if (new_state == kDeviceStateIdle || new_state == kDeviceStateListening || new_state == kDeviceStateSpeaking) {
         display->ShowClock(false);
     }
     // 其余状态（starting/activating/upgrading）：不切换，保持当前界面
 
-    // ⚠️ 统一动画模式规则（EyeOnly 模式专用）：
-    //   - 空闲（idle/starting/activating）→ 关闭动画 → refresh timer 走 RenderClock（显示时间+IP）
-    //   - 活跃（listening/speaking）    → 开启动画 → RenderFace（显示眼睛）
-    //   - 默认模式：始终 false（不显示动画，依赖 SetStatus/SetEmotion 文字）
-    //   原来的 idle 分支 SetAnimatedEmotionMode(true) 把空闲也锁在眼睛上，违反了"开机/待机显示时钟"的需求
     {
-        bool is_active = (new_state == kDeviceStateListening || new_state == kDeviceStateSpeaking);
+        bool is_active = (new_state == kDeviceStateIdle || new_state == kDeviceStateListening || new_state == kDeviceStateSpeaking);
         bool eye_only_active = (display_mode_ == kDisplayModeEyeOnly) && is_active;
         display->SetAnimatedEmotionMode(eye_only_active);
     }
@@ -1382,10 +1377,7 @@ void Application::HandleStateChangedEvent() {
         case kDeviceStateUnknown:
         case kDeviceStateIdle:
             if (display_mode_ == kDisplayModeEyeOnly) {
-                // 眼睛模式：空闲时显示**待机时钟**（带 IP + 走秒），活跃时（listening/speaking）才显示眼睛
-                // ⚠️ 改：原代码 SetAnimatedEmotionMode(true) 导致空闲也一直显示眼睛
-                //    违反了"开机/待机显示时钟"的需求。空闲 false → refresh timer 走 RenderClock
-                display->SetAnimatedEmotionMode(false);
+                display->SetAnimatedEmotionMode(true);
                 display->SetStatus("");
                 display->SetChatMessage("system", "");
                 display->SetEmotion("neutral");
@@ -1818,10 +1810,10 @@ extern "C" void OnControlModeChange(bool enable) {
         if (app.GetDeviceState() != kDeviceStateIdle) {
             app.SetDeviceState(kDeviceStateIdle);
         }
-        // 屏幕：表情 → 恢复待机时钟
-        display->SetAnimatedEmotionMode(false);
+        // 屏幕：保持待机动态大眼睛
+        display->SetAnimatedEmotionMode(true);
         display->SetEmotion("neutral");
-        display->ShowClock(true);
+        display->ShowClock(false);
         // 退出遥控 → 回到省电档（省电只在"人在开车"时让路）
         Board::GetInstance().SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
     }
