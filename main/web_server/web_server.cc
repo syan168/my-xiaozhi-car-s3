@@ -172,9 +172,9 @@ bool WebServer::Start(int port) {
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = port;
     config.max_uri_handlers = 18;  // 已注册 15 个处理器（含 /api/chat_mode 的 GET/POST），余量留给扩展
-    // 增加超时设置以更好地处理频繁请求
-    config.recv_wait_timeout = 5;  // 接收超时5秒
-    config.send_wait_timeout = 5;  // 发送超时5秒
+    // 增加超时设置以更好地处理频繁请求与大页面下发
+    config.recv_wait_timeout = 5;   // 接收超时5秒
+    config.send_wait_timeout = 15;  // 发送超时15秒（防止大HTML页面传输中途超时）
     config.max_resp_headers = 8;   // 减少响应头数量
 
     if (httpd_start(&server_handle_, &config) != ESP_OK) {
@@ -403,6 +403,20 @@ void WebServer::SetEmotion(const char* emotion) {
     }
 }
 
+static void SendHtmlPageWithPerfBoost(httpd_req_t* req, WebServer* server, const char* html) {
+    // 待机默认处于 LOW_POWER (WIFI_PS_MAX_MODEM)，直接下发 ~60KB HTML 容易因 DTIM 延迟触发发送超时。
+    // 下发网页期间临时切到 PERFORMANCE (WIFI_PS_NONE)，发完后若未进入控制模式则恢复 LOW_POWER。
+    bool restore_low_power = !server->IsControlMode();
+    if (restore_low_power) {
+        Board::GetInstance().SetPowerSaveLevel(PowerSaveLevel::PERFORMANCE);
+    }
+    httpd_resp_set_type(req, "text/html");
+    httpd_resp_send(req, html, HTTPD_RESP_USE_STRLEN);
+    if (restore_low_power) {
+        Board::GetInstance().SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
+    }
+}
+
 esp_err_t WebServer::index_get_handler(httpd_req_t *req) {
     WebServer* server = (WebServer*)req->user_ctx;
 
@@ -413,8 +427,7 @@ esp_err_t WebServer::index_get_handler(httpd_req_t *req) {
     // 固件升级后浏览器必须拿新页面（否则旧 JS 缓存导致"控制不了"）
     httpd_resp_set_hdr(req, "Cache-Control", "no-store, max-age=0");
 
-    httpd_resp_set_type(req, "text/html");
-    httpd_resp_send(req, server->get_html_page(), HTTPD_RESP_USE_STRLEN);
+    SendHtmlPageWithPerfBoost(req, server, server->get_html_page());
 
     return ESP_OK;
 }
@@ -1890,8 +1903,7 @@ esp_err_t WebServer::config_get_handler(httpd_req_t *req) {
     httpd_resp_set_hdr(req, "Access-Control-Allow-Methods", "GET, POST, OPTIONS");
     httpd_resp_set_hdr(req, "Access-Control-Allow-Headers", "Content-Type");
 
-    httpd_resp_set_type(req, "text/html");
-    httpd_resp_send(req, server->get_config_html_page(), HTTPD_RESP_USE_STRLEN);
+    SendHtmlPageWithPerfBoost(req, server, server->get_config_html_page());
 
     return ESP_OK;
 }
