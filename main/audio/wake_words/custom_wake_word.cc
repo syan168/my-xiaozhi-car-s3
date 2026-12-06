@@ -99,20 +99,34 @@ bool CustomWakeWord::Initialize(AudioCodec* codec, srmodel_list_t* models_list) 
     }
 
 #if CONFIG_OFFLINE_MAMBO_MODE
+    threshold_ = 0.10f;
     commands_.clear();
     commands_.push_back({"man bo", "wake", "wake"});
     commands_.push_back({"ni hao man bo", "wake", "wake"});
+    commands_.push_back({"man bo man bo", "wake", "wake"});
     commands_.push_back({"qian jin", "forward", "forward"});
     commands_.push_back({"wang qian zou", "forward", "forward"});
+    commands_.push_back({"xiang qian zou", "forward", "forward"});
+    commands_.push_back({"man bo qian jin", "forward", "forward"});
     commands_.push_back({"hou tui", "backward", "backward"});
     commands_.push_back({"wang hou tui", "backward", "backward"});
+    commands_.push_back({"xiang hou tui", "backward", "backward"});
+    commands_.push_back({"man bo hou tui", "backward", "backward"});
     commands_.push_back({"zuo zhuan", "left", "left"});
+    commands_.push_back({"wang zuo zhuan", "left", "left"});
+    commands_.push_back({"xiang zuo zhuan", "left", "left"});
     commands_.push_back({"you zhuan", "right", "right"});
+    commands_.push_back({"wang you zhuan", "right", "right"});
+    commands_.push_back({"xiang you zhuan", "right", "right"});
     commands_.push_back({"ting zhi", "stop", "stop"});
     commands_.push_back({"bie dong", "stop", "stop"});
+    commands_.push_back({"ting xia", "stop", "stop"});
+    commands_.push_back({"ting che", "stop", "stop"});
     commands_.push_back({"tiao wu", "dance", "dance"});
+    commands_.push_back({"tiao ge wu", "dance", "dance"});
     commands_.push_back({"zhuan quan", "spin", "spin"});
-    ESP_LOGI(TAG, "Offline Mambo Mode: registered %d MultiNet commands", (int)commands_.size());
+    commands_.push_back({"zhuan yi quan", "spin", "spin"});
+    ESP_LOGI(TAG, "Offline Mambo Mode: registered %d MultiNet commands (threshold=%.2f)", (int)commands_.size(), threshold_);
 #endif
 
     if (models_ == nullptr || models_->num == -1) {
@@ -190,9 +204,14 @@ void CustomWakeWord::Feed(const std::vector<int16_t>& data) {
             }
             auto& command = commands_[idx];
 #if CONFIG_OFFLINE_MAMBO_MODE
-            last_detected_wake_word_ = command.action;
-            if (wake_word_detected_callback_) {
-                wake_word_detected_callback_(last_detected_wake_word_);
+            static int64_t last_trigger_us = 0;
+            int64_t now_us = esp_timer_get_time();
+            if (now_us - last_trigger_us >= 600000) {
+                last_trigger_us = now_us;
+                last_detected_wake_word_ = command.action;
+                if (wake_word_detected_callback_) {
+                    wake_word_detected_callback_(last_detected_wake_word_);
+                }
             }
             break;
 #else
