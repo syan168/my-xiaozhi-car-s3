@@ -68,6 +68,7 @@ extern "C" void SetMotorSwapLr(bool v) __attribute__((weak));
 //   所以 4 象限路径必须转发给板子的 Motor2WD，绝不碰自己的 LEDC。
 extern "C" void HandleMotorExecuteByEnum(int motor_action, int speed, int duration_ms) __attribute__((weak));
 extern "C" void HandleMotorStop() __attribute__((weak));
+extern "C" void HandleMotorActionForDance(uint8_t speed_percent) __attribute__((weak));
 
 // Motor action queue for sequential execution
 #include <queue>
@@ -292,8 +293,21 @@ void Application::Initialize() {
         }
     });
 
+#if CONFIG_OFFLINE_MAMBO_MODE
+    auto& assets = Assets::GetInstance();
+    if (assets.partition_valid()) {
+        assets.Apply();
+    }
+    SetDeviceState(kDeviceStateIdle);
+    audio_service_.EnableWakeWordDetection(true);
+    display->SetStatus("曼波离线待命");
+    display->SetEmotion("happy");
+    display->ShowNotification("曼波离线模式：说 曼波 / 前进 / 后退 / 左转 / 右转 / 跳舞", 5000);
+    audio_service_.PlaySound(Lang::Sounds::OGG_SUCCESS);
+#else
     // Start network asynchronously
     board.StartNetwork();
+#endif
 
     // Update the status bar immediately to show the network state
     display->UpdateStatusBar(true);
@@ -1237,6 +1251,71 @@ void Application::HandleStopListeningEvent() {
 }
 
 void Application::HandleWakeWordDetectedEvent() {
+#if CONFIG_OFFLINE_MAMBO_MODE
+    auto cmd = audio_service_.GetLastWakeWord();
+    ESP_LOGI(TAG, "Offline Mambo command detected: %s", cmd.c_str());
+
+    auto display = Board::GetInstance().GetDisplay();
+    if (cmd == "wake") {
+        audio_service_.PlaySound(Lang::Sounds::OGG_POPUP);
+        display->SetEmotion("happy");
+        display->ShowNotification("曼波！我在听~", 3000);
+        if (HandleMotorExecuteByEnum) {
+            HandleMotorExecuteByEnum(1, 60, 180);
+        }
+    } else if (cmd == "forward") {
+        audio_service_.PlaySound(Lang::Sounds::OGG_SUCCESS);
+        display->SetEmotion("happy");
+        display->ShowNotification("曼波：前进！", 2500);
+        if (HandleMotorExecuteByEnum) {
+            HandleMotorExecuteByEnum(1, 75, 1200);
+        }
+    } else if (cmd == "backward") {
+        audio_service_.PlaySound(Lang::Sounds::OGG_SUCCESS);
+        display->SetEmotion("surprised");
+        display->ShowNotification("曼波：后退！", 2500);
+        if (HandleMotorExecuteByEnum) {
+            HandleMotorExecuteByEnum(2, 75, 1200);
+        }
+    } else if (cmd == "left") {
+        audio_service_.PlaySound(Lang::Sounds::OGG_SUCCESS);
+        display->SetEmotion("wink");
+        display->ShowNotification("曼波：左转！", 2500);
+        if (HandleMotorExecuteByEnum) {
+            HandleMotorExecuteByEnum(3, 75, 700);
+        }
+    } else if (cmd == "right") {
+        audio_service_.PlaySound(Lang::Sounds::OGG_SUCCESS);
+        display->SetEmotion("wink");
+        display->ShowNotification("曼波：右转！", 2500);
+        if (HandleMotorExecuteByEnum) {
+            HandleMotorExecuteByEnum(4, 75, 700);
+        }
+    } else if (cmd == "stop") {
+        audio_service_.PlaySound(Lang::Sounds::OGG_VIBRATION);
+        display->SetEmotion("neutral");
+        display->ShowNotification("曼波：已停止", 2000);
+        if (HandleMotorStop) {
+            HandleMotorStop();
+        }
+    } else if (cmd == "dance") {
+        audio_service_.PlaySound(Lang::Sounds::OGG_SUCCESS);
+        display->SetEmotion("laughing");
+        display->ShowNotification("曼波：跳舞！", 3500);
+        if (HandleMotorActionForDance) {
+            HandleMotorActionForDance(80);
+        }
+    } else if (cmd == "spin") {
+        audio_service_.PlaySound(Lang::Sounds::OGG_SUCCESS);
+        display->SetEmotion("laughing");
+        display->ShowNotification("曼波：转圈！", 3000);
+        if (HandleMotorExecuteByEnum) {
+            HandleMotorExecuteByEnum(4, 80, 1500);
+        }
+    }
+    return;
+#endif
+
     if (!protocol_) {
         return;
     }

@@ -98,6 +98,23 @@ bool CustomWakeWord::Initialize(AudioCodec* codec, srmodel_list_t* models_list) 
         ParseWakenetModelConfig();
     }
 
+#if CONFIG_OFFLINE_MAMBO_MODE
+    commands_.clear();
+    commands_.push_back({"man bo", "wake", "wake"});
+    commands_.push_back({"ni hao man bo", "wake", "wake"});
+    commands_.push_back({"qian jin", "forward", "forward"});
+    commands_.push_back({"wang qian zou", "forward", "forward"});
+    commands_.push_back({"hou tui", "backward", "backward"});
+    commands_.push_back({"wang hou tui", "backward", "backward"});
+    commands_.push_back({"zuo zhuan", "left", "left"});
+    commands_.push_back({"you zhuan", "right", "right"});
+    commands_.push_back({"ting zhi", "stop", "stop"});
+    commands_.push_back({"bie dong", "stop", "stop"});
+    commands_.push_back({"tiao wu", "dance", "dance"});
+    commands_.push_back({"zhuan quan", "spin", "spin"});
+    ESP_LOGI(TAG, "Offline Mambo Mode: registered %d MultiNet commands", (int)commands_.size());
+#endif
+
     if (models_ == nullptr || models_->num == -1) {
         ESP_LOGE(TAG, "Failed to initialize wakenet model");
         return false;
@@ -167,7 +184,18 @@ void CustomWakeWord::Feed(const std::vector<int16_t>& data) {
         for (int i = 0; i < mn_result->num && running_; i++) {
             ESP_LOGI(TAG, "Custom wake word detected: command_id=%d, string=%s, prob=%f", 
                     mn_result->command_id[i], mn_result->string, mn_result->prob[i]);
-            auto& command = commands_[mn_result->command_id[i] - 1];
+            int idx = mn_result->command_id[i] - 1;
+            if (idx < 0 || idx >= (int)commands_.size()) {
+                continue;
+            }
+            auto& command = commands_[idx];
+#if CONFIG_OFFLINE_MAMBO_MODE
+            last_detected_wake_word_ = command.action;
+            if (wake_word_detected_callback_) {
+                wake_word_detected_callback_(last_detected_wake_word_);
+            }
+            break;
+#else
             if (command.action == "wake") {
                 last_detected_wake_word_ = command.text;
                 running_ = false;
@@ -176,6 +204,7 @@ void CustomWakeWord::Feed(const std::vector<int16_t>& data) {
                     wake_word_detected_callback_(last_detected_wake_word_);
                 }
             }
+#endif
         }
         multinet_->clean(multinet_model_data_);
     } else if (mn_state == ESP_MN_STATE_TIMEOUT) {

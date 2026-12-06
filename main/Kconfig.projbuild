@@ -675,6 +675,13 @@ config SEND_WAKE_WORD_DATA
     help
         Send wake word data to the server as the first message of the conversation and wait for response
 
+config OFFLINE_MAMBO_MODE
+    bool "Offline Mambo Voice Car Mode (No Wi-Fi / Cloud)"
+    default n
+    depends on USE_CUSTOM_WAKE_WORD
+    help
+        Run purely offline using MultiNet local pinyin commands ("man bo", forward/back/left/right/stop/dance) and local sound playback without Wi-Fi or cloud server.
+
 config USE_AUDIO_PROCESSOR
     bool "Enable Audio Noise Reduction"
     default y
