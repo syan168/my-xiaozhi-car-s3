@@ -303,7 +303,7 @@ void Application::Initialize() {
     display->SetStatus("曼波离线待命");
     display->SetEmotion("happy");
     display->ShowNotification("曼波离线模式：说 曼波 / 前进 / 后退 / 左转 / 右转 / 跳舞", 5000);
-    audio_service_.PlaySound(Lang::Sounds::OGG_SUCCESS);
+    audio_service_.PlaySound(Lang::Sounds::OGG_MAMBO_WAKE);
 #else
     // Start network asynchronously
     board.StartNetwork();
@@ -1257,56 +1257,56 @@ void Application::HandleWakeWordDetectedEvent() {
 
     auto display = Board::GetInstance().GetDisplay();
     if (cmd == "wake") {
-        audio_service_.PlaySound(Lang::Sounds::OGG_POPUP);
+        audio_service_.PlaySound(Lang::Sounds::OGG_MAMBO_WAKE);
         display->SetEmotion("happy");
         display->ShowNotification("曼波！我在听~", 3000);
         if (HandleMotorExecuteByEnum) {
             HandleMotorExecuteByEnum(1, 60, 180);
         }
     } else if (cmd == "forward") {
-        audio_service_.PlaySound(Lang::Sounds::OGG_SUCCESS);
+        audio_service_.PlaySound(Lang::Sounds::OGG_MAMBO_FORWARD);
         display->SetEmotion("happy");
         display->ShowNotification("曼波：前进！", 2500);
         if (HandleMotorExecuteByEnum) {
             HandleMotorExecuteByEnum(1, 75, 1200);
         }
     } else if (cmd == "backward") {
-        audio_service_.PlaySound(Lang::Sounds::OGG_SUCCESS);
+        audio_service_.PlaySound(Lang::Sounds::OGG_MAMBO_BACKWARD);
         display->SetEmotion("surprised");
         display->ShowNotification("曼波：后退！", 2500);
         if (HandleMotorExecuteByEnum) {
             HandleMotorExecuteByEnum(2, 75, 1200);
         }
     } else if (cmd == "left") {
-        audio_service_.PlaySound(Lang::Sounds::OGG_SUCCESS);
+        audio_service_.PlaySound(Lang::Sounds::OGG_MAMBO_LEFT);
         display->SetEmotion("wink");
         display->ShowNotification("曼波：左转！", 2500);
         if (HandleMotorExecuteByEnum) {
             HandleMotorExecuteByEnum(3, 75, 700);
         }
     } else if (cmd == "right") {
-        audio_service_.PlaySound(Lang::Sounds::OGG_SUCCESS);
+        audio_service_.PlaySound(Lang::Sounds::OGG_MAMBO_RIGHT);
         display->SetEmotion("wink");
         display->ShowNotification("曼波：右转！", 2500);
         if (HandleMotorExecuteByEnum) {
             HandleMotorExecuteByEnum(4, 75, 700);
         }
     } else if (cmd == "stop") {
-        audio_service_.PlaySound(Lang::Sounds::OGG_VIBRATION);
+        audio_service_.PlaySound(Lang::Sounds::OGG_MAMBO_STOP);
         display->SetEmotion("neutral");
         display->ShowNotification("曼波：已停止", 2000);
         if (HandleMotorStop) {
             HandleMotorStop();
         }
     } else if (cmd == "dance") {
-        audio_service_.PlaySound(Lang::Sounds::OGG_SUCCESS);
+        audio_service_.PlaySound(Lang::Sounds::OGG_MAMBO_DANCE);
         display->SetEmotion("laughing");
         display->ShowNotification("曼波：跳舞！", 3500);
         if (HandleMotorActionForDance) {
             HandleMotorActionForDance(80);
         }
     } else if (cmd == "spin") {
-        audio_service_.PlaySound(Lang::Sounds::OGG_SUCCESS);
+        audio_service_.PlaySound(Lang::Sounds::OGG_MAMBO_SPIN);
         display->SetEmotion("laughing");
         display->ShowNotification("曼波：转圈！", 3000);
         if (HandleMotorExecuteByEnum) {

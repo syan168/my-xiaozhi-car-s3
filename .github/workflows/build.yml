@@ -19,6 +19,15 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+      - name: Convert Mambo MP3s to OGG Opus
+        shell: bash
+        run: |
+          apt-get update -qq && apt-get install -y -qq ffmpeg
+          for f in main/assets/mambo_mp3/*.mp3; do
+            name=$(basename "$f" .mp3)
+            ffmpeg -y -i "$f" -af "loudnorm=I=-16:TP=-1.5:LRA=11" -c:a libopus -b:a 16k -ac 1 -ar 16000 -frame_duration 60 "main/assets/common/${name}.ogg"
+          done
+
       - name: Build Firmware
         shell: bash
         run: |
